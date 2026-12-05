@@ -1,6 +1,77 @@
 import numpy as np
 from sarpy.io.phase_history.converter import open_phase_history
 
+# Necessary Functions
+
+def build_ENU_grid(chip_rows,chip_cols,chip_spacing):
+    # Generate the east/west values and north/south values for a grid of pixels given
+    # the number of rows, columns, and spacing between pixels (assumes uniform spacing)
+
+    east_vals = chip_spacing * np.linspace(-(chip_cols-1)/2,(chip_cols-1)/2,chip_cols)
+    print(east_vals)
+
+    north_vals = chip_spacing * np.linspace(-(chip_rows-1)/2,(chip_rows-1)/2,chip_rows)
+    print(north_vals)
+
+    enu_grid = []
+
+    for row_index in range(chip_rows):
+        for col_index in range(chip_cols):
+            enu_grid[row_index,col_index] = [east_vals[col_index], north_vals[row_index]]
+
+    return[enu_grid]
+
+def LLA_to_ECEF(lat_in_deg,lon_in_deg,alt_in_meters):
+    # Translate LLA coordinates to ECEF coordinates (used on our target locations)
+    # Assumes input in degrees (for latitude and longitude) and meters (for altitude)
+    # Returns ECEF coordinates in meters
+
+    a = 6378137.0
+    f = 1.0 / 298.257223563
+    b = a * (1.0 - f)
+    e2 = 1.0 - (b / a) ** 2
+
+    lat = np.deg2rad(lat_in_deg)
+    lon = np.deg2rad(lon_in_deg)
+    h0 = alt_in_meters
+
+    sin_lat, cos_lat = np.sin(lat), np.cos(lat)
+    sin_lon, cos_lon = np.sin(lon), np.cos(lon)
+
+    # Build ECEF coordinates x0,y0,z0 of the given LLA point
+    n_phi = a / np.sqrt(1.0 - e2 * sin_lat**2)
+    x0 = (n_phi + h0) * cos_lat * cos_lon
+    y0 = (n_phi + h0) * cos_lat * sin_lon
+    z0 = ((b**2 / a**2) * n_phi + h0) * sin_lat
+
+    # Build rotation matrix (to be used for ENU-to-ECEF transforms relative to this LLA point)
+    r = np.array([
+        [-sin_lon, -sin_lat * cos_lon, cos_lat * cos_lon],
+        [cos_lon, -sin_lat * sin_lon, cos_lat * sin_lon],
+        [0.0, cos_lat, sin_lat],
+    ])
+
+    return([np.array([x0,y0,z0]),r])
+
+def ENU_to_ECEF(enu_vals,center,r):
+    # Given a point's ENU coordinates relative to a center point, compute its ECEF coordinates
+
+    e = enu_vals[0]
+    n = enu_vals[1]
+    u = 0
+
+    x0 = center[0]
+    y0 = center[1]
+    z0 = center[2]
+
+    ecef = np.array([x0, y0, z0]) + r @ np.array([e, n, u])
+    
+    return(ecef)
+
+
+# Main Block of Code
+
+
 feet_to_m = 0.3048
 
 target_A_latitude = 40.1177206
@@ -11,8 +82,8 @@ target_B_latitude = 40.1172344
 target_B_longitude = -82.7026038
 target_B_altitude = 1169 * feet_to_m
 
+
 # Define scene center - are we looking at target A or target B?
-center_LLA = [target_A_latitude,target_A_longitude,target_A_altitude]
 
 # Read in Umbra Data
 
@@ -55,45 +126,17 @@ for index in range(10):
 
 # Make pixel grid
 
-chip_rows = 9 # Number of rows in the chip
-chip_cols = 9 # Number of columns in the chip
+chip_rows = 5 # Number of rows in the chip
+chip_cols = 5 # Number of columns in the chip
 chip_spacing = 0.25 # Spacing between pixels, in meters
 
+test_grid = build_ENU_grid(chip_rows,chip_cols,chip_spacing)
 
-east_vals = chip_spacing * np.linspace(-(chip_rows-1)/2,(chip_rows-1)/2,chip_rows)
-print(east_vals)
+print(test_grid)
 
-north_vals = chip_spacing * np.linspace(-(chip_cols-1)/2,(chip_cols-1)/2,chip_cols)
-print(north_vals)
 
-# Initialize empty array for image
-image_chip = np.zeros([chip_rows,chip_cols],"complex64")
+[center_in_ECEF,rotation_matrix] = LLA_to_ECEF(target_A_latitude,target_A_longitude,target_A_altitude)
 
-# Perform LLA-to-ECEF transform for the origin of our scene (should happen outside the loop)
-
-a = 6378137.0
-f = 1.0 / 298.257223563
-b = a * (1.0 - f)
-e2 = 1.0 - (b / a) ** 2
-
-lat = np.deg2rad(center_LLA[0])
-lon = np.deg2rad(center_LLA[1])
-h0 = center_LLA[2]
-
-sin_lat, cos_lat = np.sin(lat), np.cos(lat)
-sin_lon, cos_lon = np.sin(lon), np.cos(lon)
-
-n_phi = a / np.sqrt(1.0 - e2 * sin_lat**2)
-x0 = (n_phi + h0) * cos_lat * cos_lon
-y0 = (n_phi + h0) * cos_lat * sin_lon
-z0 = ((b**2 / a**2) * n_phi + h0) * sin_lat
-
-# Build rotation matrix for ENU-to-ECEF transform (to be used in loop)
-r = np.array([
-    [-sin_lon, -sin_lat * cos_lon, cos_lat * cos_lon],
-    [cos_lon, -sin_lat * sin_lon, cos_lat * sin_lon],
-    [0.0, cos_lat, sin_lat],
-])
 
 # make an array for pixel locations
 
@@ -104,14 +147,19 @@ for row_index in range(chip_rows):
 
         # Determine coordinates of the given pixel (ENU to ECEF transform)
 
-        n = north_vals[row_index]
-        e = east_vals[col_index]
+        e = test_grid[row_index,col_index,0]
+        n = test_grid[row_index,col_index,1]
         u = 0
 
-        ecef = np.array([x0, y0, z0]) + r @ np.array([e, n, u])
-        
+        ecef = ENU_to_ECEF(np.array([e,n,u]),center_in_ECEF,rotation_matrix)
+
         print(ecef)
         
+
+
+
+# Initialize empty array for image
+image_chip = np.zeros([chip_rows,chip_cols],"complex64")
 
 # feed the pixel array and the data array to a single backprojection function
 # write backprojection function
