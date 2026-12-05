@@ -13,13 +13,14 @@ def build_ENU_grid(chip_rows,chip_cols,chip_spacing):
     north_vals = chip_spacing * np.linspace(-(chip_rows-1)/2,(chip_rows-1)/2,chip_rows)
     print(north_vals)
 
-    enu_grid = []
+    enu_grid = np.zeros((chip_rows,chip_cols,2))
 
     for row_index in range(chip_rows):
         for col_index in range(chip_cols):
-            enu_grid[row_index,col_index] = [east_vals[col_index], north_vals[row_index]]
+            enu_grid[row_index][col_index][0] = east_vals[col_index]
+            enu_grid[row_index][col_index][1] = north_vals[row_index]
 
-    return[enu_grid]
+    return(enu_grid)
 
 def LLA_to_ECEF(lat_in_deg,lon_in_deg,alt_in_meters):
     # Translate LLA coordinates to ECEF coordinates (used on our target locations)
@@ -56,17 +57,60 @@ def LLA_to_ECEF(lat_in_deg,lon_in_deg,alt_in_meters):
 def ENU_to_ECEF(enu_vals,center,r):
     # Given a point's ENU coordinates relative to a center point, compute its ECEF coordinates
 
-    e = enu_vals[0]
-    n = enu_vals[1]
-    u = 0
+    ecef_vals = np.zeros([len(enu_vals),len(enu_vals[0]),3])
+    print(ecef_vals)
 
-    x0 = center[0]
-    y0 = center[1]
-    z0 = center[2]
+    for row_index in range(len(enu_vals)):
+        for col_index in range(len(enu_vals[0])):
 
-    ecef = np.array([x0, y0, z0]) + r @ np.array([e, n, u])
+            e = enu_vals[row_index][col_index][0]
+            n = enu_vals[row_index][col_index][1]
+            u = 0
+
+            x0 = center[0]
+            y0 = center[1]
+            z0 = center[2]
+
+            ecef_vals[row_index,col_index] = np.array([x0, y0, z0]) + r @ np.array([e, n, u])
     
-    return(ecef)
+    return(ecef_vals)
+
+def backprojection(reader_data,pixel_grid):
+    # Receieves CPHD data and pixel grid location
+    # Returns complex image data
+
+    # Note you can read in a "support block" but I don't think we need to
+    # support_test = reader.read_support_block()
+
+    num_of_rows = len(pixel_grid)
+    num_of_cols = len(pixel_grid[1])
+
+    print("Number of Rows: ",num_of_rows)
+    print("Number of Columns: ",num_of_cols)
+
+    # Initialize Image of Empty Pixels
+    BP_image = np.zeros([num_of_rows,num_of_cols],"complex64")
+    print(BP_image)
+
+    # Subset of Data to be Used
+    signal_subset = reader[0:6, 0:26242, 0]
+    
+    # Loop over Every Pixel
+    for row_index in range(num_of_rows):
+        for col_index in range(num_of_cols):
+
+            pixel_location = pixel_grid[row_index][col_index]
+            print (pixel_location)
+
+            # Loop over Every Pulse in Data
+
+            for pulse_index in range(len(signal_subset)):
+
+                print("Doing Pulse Number ",pulse_index+1)
+                pass
+
+            pass
+            
 
 
 # Main Block of Code
@@ -83,86 +127,51 @@ target_B_longitude = -82.7026038
 target_B_altitude = 1169 * feet_to_m
 
 
-# Define scene center - are we looking at target A or target B?
-
 # Read in Umbra Data
 
-reader = open_phase_history('Final_Project_Data_Umbra/2023-11-19-15-11-27_UMBRA-04_CPHD.cphd')
-
-print('reader type = {}'.format(type(reader)))  # see the explicit reader type
-
-print('image size = {}'.format(reader.data_size))
-print('image size as tuple = {}'.format(reader.get_data_size_as_tuple()))
-
-# Note you can read in a "support block" but I don't think we need to
-# support_test = reader.read_support_block()
-
-
-pvp_keys = list(reader.cphd_meta.PVP.to_dict().keys())
-print("Available PVP fields:", pvp_keys)
-
-channel_index = 0
-if "TxPos" in pvp_keys and "RcvPos" in pvp_keys:
-    # CPHD 1.0 separates Transmit and Receive Aperture Reference Point (ARP) positions
-    tx_coords = reader.read_pvp_variable("TxPos", index=channel_index)
-    rcv_coords = reader.read_pvp_variable("RcvPos", index=channel_index)
-
-    print("Transmit Antenna Coords (ECEF):", tx_coords.shape)
-    print("Receive Antenna Coords (ECEF):", rcv_coords.shape)
-
-    fx_1 = reader.read_pvp_variable("FX1", index=channel_index)
-    fx_2 = reader.read_pvp_variable("FX2", index=channel_index)
-
-    print("FX1:", fx_1.shape)
-    print("FX2:", fx_2.shape)
-    
-
-for index in range(10):
-    print ("Index ",index, ", TX Coordinates: ", tx_coords[index])
-
-for index in range(10):
-    print ("Index ",index, ", RX Coordinates: ", rcv_coords[index])
+filename = 'Final_Project_Data_Umbra/2023-11-19-15-11-27_UMBRA-04_CPHD.cphd'
+reader = open_phase_history(filename)
 
 
 # Make pixel grid
 
-chip_rows = 5 # Number of rows in the chip
+chip_rows = 4 # Number of rows in the chip
 chip_cols = 5 # Number of columns in the chip
 chip_spacing = 0.25 # Spacing between pixels, in meters
 
 test_grid = build_ENU_grid(chip_rows,chip_cols,chip_spacing)
 
 print(test_grid)
+print(np.size(test_grid))
 
-
+# Go from center LLA coordinates to ECEF coordinates
 [center_in_ECEF,rotation_matrix] = LLA_to_ECEF(target_A_latitude,target_A_longitude,target_A_altitude)
 
+# Convert from grid ENU coordinates to ECEF coordinates
+ECEF_pixel_locations = ENU_to_ECEF(test_grid,center_in_ECEF,rotation_matrix)
 
-# make an array for pixel locations
+print(ECEF_pixel_locations)
 
-# Great big loop to build image - Loop over each pixel
-for row_index in range(chip_rows):
-
-    for col_index in range(chip_cols):
-
-        # Determine coordinates of the given pixel (ENU to ECEF transform)
-
-        e = test_grid[row_index,col_index,0]
-        n = test_grid[row_index,col_index,1]
-        u = 0
-
-        ecef = ENU_to_ECEF(np.array([e,n,u]),center_in_ECEF,rotation_matrix)
-
-        print(ecef)
-        
-
-
-
-# Initialize empty array for image
-image_chip = np.zeros([chip_rows,chip_cols],"complex64")
 
 # feed the pixel array and the data array to a single backprojection function
+image_data = backprojection(reader,ECEF_pixel_locations)
+
+
 # write backprojection function
 
+print(len(reader.read(1)))
 
+
+print('image size = {}'.format(reader.data_size))
+print('image size as tuple = {}'.format(reader.get_data_size_as_tuple()))
+
+tx_coords = reader.read_pvp_variable("TxPos", index=0)
+rcv_coords = reader.read_pvp_variable("RcvPos", index=0)
+
+print("Transmit Antenna Coords (ECEF):", tx_coords.shape)
+print("Receive Antenna Coords (ECEF):", rcv_coords.shape)
+
+print
+signal_subset = reader[0:100, 0:512, 0]
+print(signal_subset)
 # display image
